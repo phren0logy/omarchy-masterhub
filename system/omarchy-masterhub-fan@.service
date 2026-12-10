@@ -1,0 +1,7 @@
+[Unit]
+Description=Framework Desktop fan LEDs to #%i (omarchy-masterhub)
+# The instance is the colour as six hex digits; the polkit rule allows only that form.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/framework_tool --rgbkbd 0 0x%i 0x%i 0x%i 0x%i 0x%i 0x%i 0x%i 0x%i

@@ -1,0 +1,377 @@
+#!/usr/bin/env python3
+"""Colour an OpenMasterHUB and the Framework Desktop fan from the current Omarchy theme.
+
+Reads the theme's openmasterhub.toml (rendered by Omarchy from themed/openmasterhub.toml.tpl,
+or shipped by the theme), its keyboard.rgb and the Omarchy font, then:
+  - sends the hub config, with theme colours filled in, to the running masterhubd;
+  - sets the fan through the omarchy-masterhub-fan@RRGGBB system unit, if installed.
+
+Only fields this script wrote last time (or that are unset) are changed: a colour set by hand
+in the OpenMasterHUB app is left alone. What it wrote is kept in
+$XDG_STATE_HOME/omarchy-masterhub/written.json.
+
+  omarchy-masterhub-apply              apply the current theme
+  omarchy-masterhub-apply --dry-run    print what would change, send nothing
+  omarchy-masterhub-apply --fan-only   only set the fan (used after boot)
+  omarchy-masterhub-apply --preview COLORS_TOML   render the template from a colors.toml and
+                                       print the colours it would use (no hub, no fan)
+"""
+
+import colorsys
+import json
+import math
+import os
+import re
+import socket
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import tomlkit
+
+HOME = Path.home()
+STATE = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state"))
+THEME = STATE / "omarchy/current/theme"
+WRITTEN = STATE / "omarchy-masterhub/written.json"
+TEMPLATE_DIRS = [HOME / ".config/omarchy/themed", Path(__file__).resolve().parent.parent / "themed"]
+SOCKET = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "openmasterhub.sock"
+FAN_LEDS = 8
+
+# What a key does -> its colour role in openmasterhub.toml [keys]. Order matters for the
+# monochrome fallback: earlier roles get the stronger accent steps.
+ROLES = ["media", "audio", "obs", "sessions", "profiles", "navigation", "general"]
+ACTION_ROLE = {
+    "media": "media",
+    "volume": "audio",
+    "mute": "audio",
+    "page": "navigation",
+    "folder": "navigation",
+    "back": "navigation",
+    "profile": "profiles",
+    "setup": "profiles",
+    "pin": "profiles",
+    "obs": "obs",
+    "session": "sessions",
+    "sessions": "sessions",
+}
+
+
+def log(msg):
+    print(f"omarchy-masterhub: {msg}", file=sys.stderr)
+
+
+# ─── colour maths ────────────────────────────────────────────────────────────
+
+
+def rgb(hex_):
+    h = hex_.lstrip("#")
+    return tuple(int(h[i : i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def hexof(c):
+    return "#" + "".join(f"{round(max(0, min(1, x)) * 255):02x}" for x in c)
+
+
+def mix(a, b, amount):
+    """Omarchy's {{ mix a b N% }}: a moved towards b, rounded the same way."""
+    ra, rb = rgb(a), rgb(b)
+    return "#" + "".join(f"{int(x * 255 * (1 - amount) + y * 255 * amount + 0.5):02x}" for x, y in zip(ra, rb))
+
+
+def linear(c):
+    return [x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+
+
+def luminance(hex_):
+    r, g, b = linear(rgb(hex_))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(a, b):
+    la, lb = sorted((luminance(a), luminance(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def oklab(hex_):
+    r, g, b = linear(rgb(hex_))
+    l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) ** (1 / 3)
+    m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) ** (1 / 3)
+    s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b) ** (1 / 3)
+    return (
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    )
+
+
+def distance(a, b):
+    return math.dist(oklab(a), oklab(b))
+
+
+def saturation(hex_):
+    return colorsys.rgb_to_hsv(*rgb(hex_))[1]
+
+
+# ─── the plan ────────────────────────────────────────────────────────────────
+
+
+def render(template, colors):
+    """Render an Omarchy template from colors.toml: {{ key }} and {{ mix a b N% }}."""
+
+    def sub(m):
+        parts = m.group(1).split()
+        if parts[0] == "mix" and len(parts) == 4:
+            amount = parts[3]
+            amount = float(amount[:-1]) / 100 if amount.endswith("%") else float(amount)
+            if parts[1] not in colors or parts[2] not in colors:
+                return m.group(0)
+            return mix(colors[parts[1]], colors[parts[2]], amount if amount <= 1 else amount / 100)
+        return str(colors.get(parts[0], m.group(0)))  # Omarchy leaves unknown tokens as they are
+
+    return re.sub(r"\{\{\s*([^}]+?)\s*\}\}", sub, template)
+
+
+def template_text():
+    for d in TEMPLATE_DIRS:
+        if (d / "openmasterhub.toml.tpl").is_file():
+            return (d / "openmasterhub.toml.tpl").read_text()
+    raise SystemExit("openmasterhub.toml.tpl not found")
+
+
+def load_plan(theme_dir):
+    """The theme's openmasterhub.toml; rendered here if Omarchy has not yet (installed mid-theme)."""
+    f = theme_dir / "openmasterhub.toml"
+    if f.is_file():
+        return tomllib.loads(f.read_text())
+    colors = tomllib.loads((theme_dir / "colors.toml").read_text())
+    return tomllib.loads(render(template_text(), colors))
+
+
+def led_colour(theme_dir, plan):
+    """Omarchy's lighting colour: keyboard.rgb, else accent; a grey one becomes blue, as
+    Omarchy does for its icons. Then stretched (not clamped) towards full saturation and
+    brightness, since LEDs wash pale colours out to white."""
+    colour = None
+    kb = theme_dir / "keyboard.rgb"
+    if kb.is_file():
+        text = kb.read_text().strip()
+        if re.fullmatch(r"#?[0-9A-Fa-f]{6}", text):
+            colour = "#" + text.lstrip("#").lower()
+    colour = colour or plan["palette"]["accent"]
+    if saturation(colour) < 0.12 and saturation(plan["palette"]["blue"]) >= 0.12:
+        colour = plan["palette"]["blue"]
+    h, s, v = colorsys.rgb_to_hsv(*rgb(colour))
+    if s >= 0.12:  # a true grey stays grey (white LEDs)
+        s = 0.55 + 0.45 * s
+    v = 0.65 + 0.35 * v
+    return hexof(colorsys.hsv_to_rgb(h, s, v))
+
+
+def key_colours(plan):
+    """Kind -> key background and label colour. Kinds are placed in a fixed order: each takes
+    the first of its theme colours that, blended into the base, keeps the label readable and
+    looks unlike the kinds placed before it; failing that, a step of the accent. So a kind gets
+    the same colour on every run, and different kinds stay apart even in near-monochrome themes."""
+    keys, pal = plan["keys"], plan["palette"]
+    text, base, strength = keys["text"], keys["base"], float(keys.get("strength", 0.55))
+    roles = {"general": keys["general"]}
+    texts = {"general": label_for(keys["general"], text, pal)}
+    placed = [keys["general"], base]
+    fell_back = []
+    spare = [c for c in keys["roles"].get("spare", []) if HEX.fullmatch(c)]
+    accent_steps = [mix(pal["accent"], base, x) for x in (0.0, 0.3, 0.55, 0.75)]
+    for role in [r for r in ROLES if r != "general"]:  # spare is not a kind
+        tried = []
+        own = [c for c in keys["roles"][role] if HEX.fullmatch(c)]
+        for i, colour in enumerate(own + spare + accent_steps):
+            accent = i >= len(own)
+            bg = readable_blend(base, colour, strength, text, pal)
+            tried.append(bg)
+            if min(distance(bg, p) for p in placed) >= MIN_APART:
+                break
+        else:
+            bg = max(tried, key=lambda c: min(distance(c, p) for p in placed))
+            accent = True
+        if accent:
+            fell_back.append(role)
+        roles[role] = bg
+        texts[role] = label_for(bg, text, pal)
+        placed.append(bg)
+    tinted = [roles[r] for r in ROLES]
+    closest = min(distance(a, b) for i, a in enumerate(tinted) for b in tinted[i + 1 :])
+    return roles, texts, fell_back, closest
+
+
+MIN_APART = 0.05  # OKLab distance between two kinds of key
+
+
+def label_for(bg, text, pal):
+    """The theme's label colour if it reads at 4.5:1 on `bg`, else whichever theme text or
+    background colour reads best (dark labels on bright keys)."""
+    return text if contrast(text, bg) >= 4.5 else best_text(bg, pal)
+
+
+def readable_blend(base, colour, strength, text, pal):
+    """`colour` blended into `base` at `strength`, or less (down to a fifth) until some theme
+    label colour reads on it at 4.5:1."""
+    s = strength
+    while s > 0.2 and contrast(label_for(mix(base, colour, s), text, pal), mix(base, colour, s)) < 4.5:
+        s -= 0.05
+    return mix(base, colour, s)
+
+
+def best_text(bg, pal):
+    return max([pal["foreground"], pal["bright_foreground"], pal["darker_background"], pal["background"]], key=lambda c: contrast(c, bg))
+
+
+HEX = re.compile(r"#[0-9A-Fa-f]{6}")
+
+
+def font_file():
+    try:
+        name = subprocess.run(["omarchy", "font", "current"], capture_output=True, text=True, timeout=5).stdout.strip()
+        if not name:
+            return None
+        f = subprocess.run(["fc-match", f"{name}:bold", "-f", "%{file}"], capture_output=True, text=True, timeout=5).stdout.strip()
+        return f or None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+# ─── the hub ─────────────────────────────────────────────────────────────────
+
+
+def ipc(method, params=None):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(5)
+    s.connect(str(SOCKET))
+    msg = {"id": 1, "method": method}
+    if params is not None:
+        msg["params"] = params
+    f = s.makefile("rw")
+    f.write(json.dumps(msg) + "\n")
+    f.flush()
+    while True:
+        r = json.loads(f.readline())
+        if r.get("id") in (1, 0):
+            if "error" in r:
+                raise RuntimeError(r["error"])
+            return r.get("result")
+
+
+def role_of(press):
+    if isinstance(press, dict):
+        for k in press:
+            if k in ACTION_ROLE:
+                return ACTION_ROLE[k]
+    return "general"
+
+
+class Writer:
+    """Sets a field only if it is unset or still holds what this script wrote last time."""
+
+    def __init__(self, written):
+        self.old, self.new, self.changes, self.kept = written, {}, [], []
+
+    def set(self, table, key, value, path):
+        cur = table.get(key)
+        cur = str(cur) if cur is not None else None
+        if cur is not None and cur.lower() != str(self.old.get(path, "")).lower():
+            self.kept.append(path)
+            return
+        self.new[path] = value
+        if cur is None or cur.lower() != str(value).lower():
+            table[key] = value
+            self.changes.append(f"{path} = {value}")
+
+
+def apply_to_config(doc, plan, led, font, w):
+    roles, texts, _, _ = key_colours(plan)
+    if font:
+        w.set(doc, "font", font, "font")
+    leds = doc.setdefault("leds", tomlkit.table())
+    for zone in ("base", "knob", "fader"):
+        w.set(leds, zone, led, f"leds.{zone}")
+    status = doc.setdefault("status", tomlkit.table())
+    for k in ("attention", "ready", "working"):
+        w.set(status, k, plan["status"][k], f"status.{k}")
+    for p in doc.get("profile", []):
+        pname = p.get("name", "?")
+        for kind in ("page", "folder"):
+            for pg in p.get(kind, []):
+                for key in pg.get("key", []):
+                    if "image" in key:
+                        continue  # a picture covers the background
+                    role = role_of(key.get("press"))
+                    where = f"{pname}/{pg.get('name', '?')}/key{key.get('index')}"
+                    w.set(key, "background", roles[role], f"{where}.background")
+                    w.set(key, "text_color", texts[role], f"{where}.text_color")
+        dial = p.get("dial")
+        if dial is not None and "image" not in dial:
+            role = role_of(dial.get("press"))
+            w.set(dial, "background", roles[role], f"{pname}/dial.background")
+            w.set(dial, "text_color", texts[role], f"{pname}/dial.text_color")
+
+
+# ─── the fan ─────────────────────────────────────────────────────────────────
+
+
+def set_fan(colour):
+    unit = f"omarchy-masterhub-fan@{colour.lstrip('#')}.service"
+    have = subprocess.run(["systemctl", "cat", "omarchy-masterhub-fan@.service"], capture_output=True).returncode == 0
+    if not have:
+        return "fan unit not installed"
+    r = subprocess.run(["systemctl", "start", "--no-block", "--no-ask-password", unit], capture_output=True, text=True)
+    return f"fan {colour}" if r.returncode == 0 else f"fan: {r.stderr.strip()}"
+
+
+# ─── main ────────────────────────────────────────────────────────────────────
+
+
+def main(argv):
+    if argv[:1] == ["--preview"]:
+        colors = tomllib.loads(Path(argv[1]).read_text())
+        plan = tomllib.loads(render(template_text(), colors))
+        theme_dir = Path(argv[1]).parent
+        roles, texts, fallback, closest = key_colours(plan)
+        print(json.dumps({"led": led_colour(theme_dir, plan), "fallback": fallback, "closest": round(closest, 3),
+                          "keys": roles, "text": texts, "status": plan["status"]}, indent=1))
+        return 0
+
+    dry = "--dry-run" in argv
+    plan = load_plan(THEME)
+    led = led_colour(THEME, plan)
+    if "--fan-only" in argv:
+        log(set_fan(led))
+        return 0
+
+    try:
+        text = ipc("get_config")
+    except OSError as e:
+        log(f"masterhubd not reachable ({e}); hub not themed")
+        text = None
+    if text is not None:
+        doc = tomlkit.parse(text)
+        written = json.loads(WRITTEN.read_text()) if WRITTEN.is_file() else {}
+        w = Writer(written)
+        apply_to_config(doc, plan, led, font_file(), w)
+        if dry:
+            print("\n".join(w.changes) or "no changes")
+            if w.kept:
+                print("left alone (set by hand):", ", ".join(w.kept))
+        elif w.changes:
+            ipc("set_config", {"toml": tomlkit.dumps(doc)})
+            log(f"hub: {len(w.changes)} changes")
+        if not dry:
+            WRITTEN.parent.mkdir(parents=True, exist_ok=True)
+            WRITTEN.write_text(json.dumps(w.new, indent=1))
+            if w.kept:
+                log(f"left alone (set by hand): {', '.join(w.kept)}")
+    if not dry:
+        log(set_fan(led))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
