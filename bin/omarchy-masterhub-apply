@@ -2,7 +2,9 @@
 """Colour an OpenMasterHUB from the current Omarchy theme.
 
 Reads the theme's openmasterhub.toml (rendered by Omarchy from themed/openmasterhub.toml.tpl,
-or shipped by the theme), its keyboard.rgb and the Omarchy font, then sends the hub config, with theme colours filled in, to the running masterhubd.
+or shipped by the theme), its keyboard.rgb and the Omarchy font, then sends the hub config, with theme colours filled in, to the running masterhubd, and
+writes the OpenMasterHUB app theme "Omarchy" (from openmasterhub-app.json.tpl, with the
+Omarchy font) to ~/.config/openmasterhub/themes/omarchy.json.
 
 Only fields this script wrote last time (or that are unset) are changed: a colour set by hand
 in the OpenMasterHUB app is left alone. What it wrote is kept in
@@ -131,11 +133,32 @@ def render(template, colors):
     return re.sub(r"\{\{\s*([^}]+?)\s*\}\}", sub, template)
 
 
-def template_text():
+def template_text(name="openmasterhub.toml.tpl"):
     for d in TEMPLATE_DIRS:
-        if (d / "openmasterhub.toml.tpl").is_file():
-            return (d / "openmasterhub.toml.tpl").read_text()
-    raise SystemExit("openmasterhub.toml.tpl not found")
+        if (d / name).is_file():
+            return (d / name).read_text()
+    raise SystemExit(f"{name} not found")
+
+
+APP_THEME = HOME / ".config/openmasterhub/themes/omarchy.json"
+
+
+def write_app_theme(theme_dir, family):
+    """The app's "Omarchy" theme: the theme's openmasterhub-app.json (Omarchy renders it, or the
+    theme ships it), else rendered here; the Omarchy font for every text role."""
+    f = theme_dir / "openmasterhub-app.json"
+    if f.is_file():
+        data = json.loads(f.read_text())
+    else:
+        colors = tomllib.loads((theme_dir / "colors.toml").read_text())
+        data = json.loads(render(template_text("openmasterhub-app.json.tpl"), colors))
+    if family and re.fullmatch(r"[A-Za-z0-9 _-]+", family):
+        stack = f"'{family}', monospace"
+        data["tokens"]["font"] = {"ui": stack, "heading": stack, "mono": stack}
+    APP_THEME.parent.mkdir(parents=True, exist_ok=True)
+    tmp = APP_THEME.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2))
+    tmp.replace(APP_THEME)
 
 
 def load_plan(theme_dir):
@@ -227,9 +250,16 @@ def best_text(bg, pal):
 HEX = re.compile(r"#[0-9A-Fa-f]{6}")
 
 
+def font_family():
+    try:
+        return subprocess.run(["omarchy", "font", "current"], capture_output=True, text=True, timeout=5).stdout.strip() or None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
 def font_file():
     try:
-        name = subprocess.run(["omarchy", "font", "current"], capture_output=True, text=True, timeout=5).stdout.strip()
+        name = font_family()
         if not name:
             return None
         f = subprocess.run(["fc-match", f"{name}:bold", "-f", "%{file}"], capture_output=True, text=True, timeout=5).stdout.strip()
@@ -304,6 +334,8 @@ def apply_to_config(doc, plan, led, font, w):
     roles, texts, _, _ = key_colours(plan)
     if font:
         w.set(doc, "font", font, "font")
+    app = doc.setdefault("app", tomlkit.table())
+    w.set(app, "theme", "omarchy", "app.theme")
     leds = doc.setdefault("leds", tomlkit.table())
     for zone in ("base", "knob", "fader"):
         w.set(leds, zone, led, f"leds.{zone}")
@@ -346,6 +378,8 @@ def main(argv):
     dry = "--dry-run" in argv
     plan = load_plan(THEME)
     led = led_colour(THEME, plan)
+    if not dry:
+        write_app_theme(THEME, font_family())
     try:
         text = ipc("get_config")
     except OSError as e:

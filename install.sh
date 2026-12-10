@@ -8,7 +8,7 @@ python3 -c 'import tomlkit' 2>/dev/null || { echo "needs python-tomlkit: omarchy
 
 mkdir -p ~/.local/bin ~/.config/omarchy/themed
 ln -sfn "$here/bin/omarchy-masterhub-apply" ~/.local/bin/omarchy-masterhub-apply
-ln -sfn "$here/themed/openmasterhub.toml.tpl" ~/.config/omarchy/themed/openmasterhub.toml.tpl
+for t in openmasterhub.toml.tpl openmasterhub-app.json.tpl; do ln -sfn "$here/themed/$t" ~/.config/omarchy/themed/$t; done
 for hook in theme-set font-set; do
   mkdir -p ~/.config/omarchy/hooks/$hook.d
   ln -sfn "$here/hooks/$hook.d/50-openmasterhub" ~/.config/omarchy/hooks/$hook.d/50-openmasterhub
