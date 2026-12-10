@@ -123,8 +123,6 @@ The log is at `~/.local/state/omarchy-masterhub/apply.log`.
 - The OpenMasterHUB app reads its themes at startup. After a theme switch, reopen it or press
   **Settings › Appearance › Reload themes**. The hub itself updates straight away.
 - The red mute ring on the knobs is fixed in OpenMasterHUB, so it can't follow the theme.
-- If the app is open with unsaved changes and you save after a theme switch, it may write back
-  the old colours. Switch themes again, or run `omarchy-masterhub-apply`, to restore them.
 
 ## License
 
