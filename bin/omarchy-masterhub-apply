@@ -260,11 +260,19 @@ def ipc(method, params=None):
             return r.get("result")
 
 
+# Media keys sent as key presses (before OpenMasterHUB had `media` actions) are media too.
+MEDIA_KEYS = {"playpause", "play", "pause", "stopcd", "nextsong", "previoussong"}
+
+
 def role_of(press):
     if isinstance(press, dict):
         for k in press:
             if k in ACTION_ROLE:
                 return ACTION_ROLE[k]
+        keys = press.get("keys")
+        combo = keys.get("combo") if isinstance(keys, dict) else keys
+        if isinstance(combo, str) and combo.strip().lower() in MEDIA_KEYS:
+            return "media"
     return "general"
 
 
