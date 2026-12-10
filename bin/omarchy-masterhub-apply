@@ -37,7 +37,6 @@ THEME = STATE / "omarchy/current/theme"
 WRITTEN = STATE / "omarchy-masterhub/written.json"
 TEMPLATE_DIRS = [HOME / ".config/omarchy/themed", Path(__file__).resolve().parent.parent / "themed"]
 SOCKET = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "openmasterhub.sock"
-FAN_LEDS = 8
 
 # What a key does -> its colour role in openmasterhub.toml [keys]. Order matters for the
 # monochrome fallback: earlier roles get the stronger accent steps.
@@ -164,7 +163,9 @@ def write_app_theme(theme_dir, family):
 def load_plan(theme_dir):
     """The theme's openmasterhub.toml; rendered here if Omarchy has not yet (installed mid-theme)."""
     f = theme_dir / "openmasterhub.toml"
-    if f.is_file():
+    # Omarchy renders templates only on a theme switch: a template edited since then wins.
+    tpl = next((d / "openmasterhub.toml.tpl" for d in TEMPLATE_DIRS if (d / "openmasterhub.toml.tpl").is_file()), None)
+    if f.is_file() and not (tpl and tpl.stat().st_mtime > f.stat().st_mtime):
         return tomllib.loads(f.read_text())
     colors = tomllib.loads((theme_dir / "colors.toml").read_text())
     return tomllib.loads(render(template_text(), colors))
@@ -237,7 +238,7 @@ def key_colours(plan):
     looks unlike the kinds placed before it; failing that, a step of the accent. So a kind gets
     the same colour on every run, and different kinds stay apart even in near-monochrome themes."""
     keys, pal = plan["keys"], plan["palette"]
-    text, base, strength = keys["text"], keys["base"], float(keys.get("strength", 0.55))
+    text, base, strength = keys["text"], keys["base"], float(keys.get("strength", 1.0))
     roles = {"general": keys["general"]}
     texts = {"general": label_for(keys["general"], text, pal)}
     placed = [keys["general"], base]
@@ -278,11 +279,11 @@ def label_for(bg, text, pal):
     return text if contrast(text, bg) >= 4.5 else best_text(bg, pal)
 
 
-BLEND_STEPS = [round(0.2 + 0.05 * i, 2) for i in range(15)]  # 0.2 .. 0.9
+BLEND_STEPS = [round(0.2 + 0.05 * i, 2) for i in range(17)]  # 0.2 .. 1.0 (1.0: the theme colour itself)
 
 
 def readable_blends(base, colour, strength, text, pal):
-    """`colour` blended into `base` at every strength from a fifth to nine tenths at which some
+    """`colour` blended into `base` at every strength from a fifth to all of it at which some
     theme label colour reads at 4.5:1 (light labels on darker keys, dark ones on brighter),
     nearest to `strength` first (the lower one on a tie)."""
     out = []

@@ -56,9 +56,9 @@ than text can then find the same kind of key in every theme.
 | general | everything else | the theme's lighter background |
 
 **How a kind's colour is picked:**
-1. Each colour is blended into the theme's darkest background.
-2. A blend only counts if the label reads at 4.5:1 or better. That's the WCAG standard for
-   normal text. Light labels go on darker keys and dark labels on brighter ones.
+1. Each kind uses the theme's colour as it is, with a light or dark label, whichever reads.
+2. The label must read at 4.5:1 or better, the WCAG standard for normal text. If it can't, the
+   colour is blended into the theme's darkest background just enough that it does.
 3. A blend must also look clearly different from every kind already placed. "Clearly" means a
    minimum distance in OKLab, a colour space built so equal distances look equally different.
 

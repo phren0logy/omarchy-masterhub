@@ -7,10 +7,10 @@ mode = "{{ mode }}"
 [keys]
 # Label text on keys and the dial.
 text = "{{ foreground }}"
-# The background every key colour is blended into, and the most of the key
-# colour to blend in. Less is used where the label would be hard to read.
+# Key colours are the theme's own (strength 1.0). Where no label colour reads on
+# one at 4.5:1, it is blended into `base` at the nearest strength that reads.
 base = "{{ darker_background }}"
-strength = 0.55
+strength = 1.0
 # Keys with no special kind (commands, key presses, empty actions), as is.
 general = "{{ lighter_background }}"
 
