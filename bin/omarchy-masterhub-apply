@@ -183,11 +183,52 @@ def led_colour(theme_dir, plan):
     colour = colour or plan["palette"]["accent"]
     if saturation(colour) < 0.12 and saturation(plan["palette"]["blue"]) >= 0.12:
         colour = plan["palette"]["blue"]
+    return stretch(colour)
+
+
+def stretch(colour):
+    """Towards full saturation and brightness, for LEDs; a grey stays grey."""
     h, s, v = colorsys.rgb_to_hsv(*rgb(colour))
-    if s >= 0.12:  # a true grey stays grey (white LEDs)
+    if s >= 0.12:
         s = 0.55 + 0.45 * s
     v = 0.65 + 0.35 * v
     return hexof(colorsys.hsv_to_rgb(h, s, v))
+
+
+def gradient(plan):
+    """The colours of the theme's border gradient (hyprland_active_border, which Omarchy uses
+    for the focused window), if it has two or more and none is grey (a grey gradient would
+    light the LEDs near-white: the solid colour is used, where grey becomes blue)."""
+    stops = []
+    for part in str(plan.get("lighting", {}).get("gradient", "")).split():
+        m = re.fullmatch(r"(?:rgba?\()?#?([0-9A-Fa-f]{6})(?:[0-9A-Fa-f]{2})?\)?", part)
+        if m:
+            stops.append("#" + m.group(1).lower())
+    if len(stops) < 2 or any(saturation(c) < 0.12 for c in stops):
+        return None
+    return stops
+
+
+def spread(stops, n):
+    """n colours evenly along the stops."""
+    out = []
+    for i in range(n):
+        t = i / (n - 1) * (len(stops) - 1)
+        a = min(int(t), len(stops) - 2)
+        f = t - a
+        out.append(hexof(tuple(x * (1 - f) + y * f for x, y in zip(rgb(stops[a]), rgb(stops[a + 1])))))
+    return out
+
+
+def led_zones(theme_dir, plan):
+    """LED colours per zone: the base takes the solid colour (it has one LED); with a theme
+    gradient, the 3 knobs and 5 faders each take a step along it."""
+    solid = led_colour(theme_dir, plan)
+    stops = gradient(plan)
+    if not stops:
+        return {"base": solid, "knob": solid, "fader": solid}
+    return {"base": solid, "knob": [stretch(c) for c in spread(stops, 3)],
+            "fader": [stretch(c) for c in spread(stops, 5)]}
 
 
 def key_colours(plan):
@@ -315,17 +356,25 @@ class Writer:
     def resets(self, label):
         return self.reset is not None and (self.reset == "" or self.reset.lower() in (label or "").lower())
 
+    @staticmethod
+    def canon(v):
+        """A value as comparable text: one colour, or a list of them."""
+        if v is None:
+            return None
+        if isinstance(v, (list, tuple)):
+            return ",".join(str(x).lower() for x in v)
+        return str(v).lower()
+
     def set(self, table, key, value, path, label=None):
-        cur = table.get(key)
-        cur = str(cur) if cur is not None else None
-        theirs = cur is not None and cur.lower() != str(self.old.get(path, "")).lower()
+        cur = self.canon(table.get(key))
+        theirs = cur is not None and cur != self.canon(self.old.get(path, ""))
         if theirs and label is not None and self.resets(label):
             theirs = False
         if theirs:
             self.kept.append(path)
             return
-        self.new[path] = value
-        if cur is None or cur.lower() != str(value).lower():
+        self.new[path] = list(value) if isinstance(value, (list, tuple)) else value
+        if cur != self.canon(value):
             table[key] = value
             self.changes.append(f"{path} = {value}")
 
@@ -338,7 +387,7 @@ def apply_to_config(doc, plan, led, font, w):
     w.set(app, "theme", "omarchy", "app.theme")
     leds = doc.setdefault("leds", tomlkit.table())
     for zone in ("base", "knob", "fader"):
-        w.set(leds, zone, led, f"leds.{zone}")
+        w.set(leds, zone, led[zone], f"leds.{zone}")
     status = doc.setdefault("status", tomlkit.table())
     for k in ("attention", "ready", "working"):
         w.set(status, k, plan["status"][k], f"status.{k}")
@@ -371,13 +420,13 @@ def main(argv):
         plan = tomllib.loads(render(template_text(), colors))
         theme_dir = Path(argv[1]).parent
         roles, texts, fallback, closest = key_colours(plan)
-        print(json.dumps({"led": led_colour(theme_dir, plan), "fallback": fallback, "closest": round(closest, 3),
+        print(json.dumps({"led": led_zones(theme_dir, plan), "fallback": fallback, "closest": round(closest, 3),
                           "keys": roles, "text": texts, "status": plan["status"]}, indent=1))
         return 0
 
     dry = "--dry-run" in argv
     plan = load_plan(THEME)
-    led = led_colour(THEME, plan)
+    led = led_zones(THEME, plan)
     if not dry:
         write_app_theme(THEME, font_family())
     try:

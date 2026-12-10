@@ -33,6 +33,11 @@ attention = "{{ red }}"
 ready     = "{{ green }}"
 working   = "{{ blue }}"
 
+[lighting]
+# The theme's border gradient, if it has one (Omarchy uses it for the focused window): spread
+# across the knob and fader LEDs. A theme without one leaves this as written, and is ignored.
+gradient = "{{ hyprland_active_border }}"
+
 [palette]
 # Theme colours the hook needs for its fallbacks and contrast checks.
 accent             = "{{ accent }}"
