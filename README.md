@@ -15,7 +15,7 @@ Every time you switch themes or fonts, it updates:
 Every colour comes from the theme. Nothing is hand-picked.
 
 This project only covers the hub. For the Framework Desktop's ARGB fan, see
-[omarchy-framework-fan](../omarchy-framework-fan), which works on its own.
+[omarchy-framework-fan](https://github.com/phren0logy/omarchy-framework-fan), which works on its own.
 
 ## Requirements
 
@@ -26,7 +26,7 @@ This project only covers the hub. For the Framework Desktop's ARGB fan, see
 ## Install
 
 ```sh
-git clone <this repo> ~/github/omarchy-masterhub
+git clone https://github.com/phren0logy/omarchy-masterhub ~/github/omarchy-masterhub
 ~/github/omarchy-masterhub/install.sh
 omarchy-masterhub-apply        # colour the hub now instead of waiting for the next theme switch
 ```
@@ -123,3 +123,7 @@ The log is at `~/.local/state/omarchy-masterhub/apply.log`.
 - The red mute ring on the knobs is fixed in OpenMasterHUB, so it can't follow the theme.
 - If the app is open with unsaved changes and you save after a theme switch, it may write back
   the old colours. Switch themes again, or run `omarchy-masterhub-apply`, to restore them.
+
+## License
+
+MIT
