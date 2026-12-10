@@ -389,8 +389,22 @@ class Writer:
             self.changes.append(f"{path} = {value}")
 
 
+def over_art(face):
+    """True when the face shows a now-playing widget: its text is drawn over cover art, which
+    hides the background, so a label chosen for the background may not read."""
+    widget = face.get("widget")
+    return isinstance(widget, dict) and widget.get("kind") == "now_playing"
+
+
+def art_text(pal):
+    """The lightest of the theme's text and background colours: light text reads on most cover
+    art, which is mostly darker than a theme's lightest colour."""
+    return max((pal[k] for k in ("foreground", "bright_foreground", "background", "lighter_background")), key=luminance)
+
+
 def apply_to_config(doc, plan, led, font, w):
     roles, texts, _, _ = key_colours(plan)
+    on_art = art_text(plan["palette"])
     if font:
         w.set(doc, "font", font, "font")
     app = doc.setdefault("app", tomlkit.table())
@@ -412,13 +426,13 @@ def apply_to_config(doc, plan, led, font, w):
                     where = f"{pname}/{pg.get('name', '?')}/key{key.get('index')}"
                     label = key.get("label") or ""
                     w.set(key, "background", roles[role], f"{where}.background", label)
-                    w.set(key, "text_color", texts[role], f"{where}.text_color", label)
+                    w.set(key, "text_color", on_art if over_art(key) else texts[role], f"{where}.text_color", label)
         dial = p.get("dial")
         if dial is not None and "image" not in dial:
             role = role_of(dial.get("press"))
             label = dial.get("label") or "dial"
             w.set(dial, "background", roles[role], f"{pname}/dial.background", label)
-            w.set(dial, "text_color", texts[role], f"{pname}/dial.text_color", label)
+            w.set(dial, "text_color", on_art if over_art(dial) else texts[role], f"{pname}/dial.text_color", label)
 
 
 # ─── main ────────────────────────────────────────────────────────────────────

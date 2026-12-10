@@ -73,6 +73,15 @@ class Gradient(unittest.TestCase):
         self.assertIsNone(omh.gradient({"lighting": {"gradient": "rgba(798186ee) rgba(caccccee)"}}))
 
 
+class NowPlaying(unittest.TestCase):
+    def test_light_text_over_cover_art(self):
+        pal = {"foreground": "#c0caf5", "bright_foreground": "#ffffff", "background": "#1a1b26", "lighter_background": "#24283b"}
+        self.assertEqual(omh.art_text(pal), "#ffffff")
+        self.assertTrue(omh.over_art({"widget": {"kind": "now_playing"}}))
+        self.assertFalse(omh.over_art({"widget": {"kind": "clock"}}))
+        self.assertFalse(omh.over_art({}))
+
+
 class WriterRules(unittest.TestCase):
     def test_fills_unset_and_own_values(self):
         t = {"background": "#222222"}

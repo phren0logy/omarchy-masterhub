@@ -70,7 +70,8 @@ If none of a kind's own colours qualify, it tries in turn:
 That way near-monochrome themes still get seven kinds you can tell apart, by lightness if
 nothing else. The choice is fixed: the same theme always gives the same colours.
 
-Keys that show an image keep it. Widgets that draw their own colours, such as the Claude
+A key or the dial that shows now-playing gets the theme's lightest text colour, since its text
+is drawn over cover art rather than the key colour. Keys that show an image keep it. Widgets that draw their own colours, such as the Claude
 session status, keep those.
 
 **LEDs:**
