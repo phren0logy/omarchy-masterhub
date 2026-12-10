@@ -14,6 +14,8 @@ Every time you switch themes or fonts, it updates:
 
 Every colour comes from the theme. Nothing is hand-picked.
 
+![Key and LED colours for the 24 stock Omarchy themes](docs/stock-themes.png)
+
 This project only covers the hub. Theme colour for the Framework Desktop's ARGB fan is coming to
 Omarchy itself in [omacom/omarchy#4593](https://github.com/omacom/omarchy/pull/4593).
 
