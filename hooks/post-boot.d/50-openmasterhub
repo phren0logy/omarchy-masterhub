@@ -1,6 +1,0 @@
-#!/bin/bash
-# omarchy-masterhub: the fan forgets its colour at power-off; set it again after login.
-log="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-masterhub/apply.log"
-mkdir -p "${log%/*}"
-( omarchy-masterhub-apply --fan-only >>"$log" 2>&1 ) &
-disown

@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""Colour an OpenMasterHUB and the Framework Desktop fan from the current Omarchy theme.
+"""Colour an OpenMasterHUB from the current Omarchy theme.
 
 Reads the theme's openmasterhub.toml (rendered by Omarchy from themed/openmasterhub.toml.tpl,
-or shipped by the theme), its keyboard.rgb and the Omarchy font, then:
-  - sends the hub config, with theme colours filled in, to the running masterhubd;
-  - sets the fan through the omarchy-masterhub-fan@RRGGBB system unit, if installed.
+or shipped by the theme), its keyboard.rgb and the Omarchy font, then sends the hub config, with theme colours filled in, to the running masterhubd.
 
 Only fields this script wrote last time (or that are unset) are changed: a colour set by hand
 in the OpenMasterHUB app is left alone. What it wrote is kept in
@@ -12,9 +10,8 @@ $XDG_STATE_HOME/omarchy-masterhub/written.json.
 
   omarchy-masterhub-apply              apply the current theme
   omarchy-masterhub-apply --dry-run    print what would change, send nothing
-  omarchy-masterhub-apply --fan-only   only set the fan (used after boot)
   omarchy-masterhub-apply --preview COLORS_TOML   render the template from a colors.toml and
-                                       print the colours it would use (no hub, no fan)
+                                       print the colours it would use (no hub)
 """
 
 import colorsys
@@ -322,18 +319,6 @@ def apply_to_config(doc, plan, led, font, w):
             w.set(dial, "text_color", texts[role], f"{pname}/dial.text_color")
 
 
-# ─── the fan ─────────────────────────────────────────────────────────────────
-
-
-def set_fan(colour):
-    unit = f"omarchy-masterhub-fan@{colour.lstrip('#')}.service"
-    have = subprocess.run(["systemctl", "cat", "omarchy-masterhub-fan@.service"], capture_output=True).returncode == 0
-    if not have:
-        return "fan unit not installed"
-    r = subprocess.run(["systemctl", "start", "--no-block", "--no-ask-password", unit], capture_output=True, text=True)
-    return f"fan {colour}" if r.returncode == 0 else f"fan: {r.stderr.strip()}"
-
-
 # ─── main ────────────────────────────────────────────────────────────────────
 
 
@@ -350,10 +335,6 @@ def main(argv):
     dry = "--dry-run" in argv
     plan = load_plan(THEME)
     led = led_colour(THEME, plan)
-    if "--fan-only" in argv:
-        log(set_fan(led))
-        return 0
-
     try:
         text = ipc("get_config")
     except OSError as e:
@@ -376,8 +357,6 @@ def main(argv):
             WRITTEN.write_text(json.dumps(w.new, indent=1))
             if w.kept:
                 log(f"left alone (set by hand): {', '.join(w.kept)}")
-    if not dry:
-        log(set_fan(led))
     return 0
 
 

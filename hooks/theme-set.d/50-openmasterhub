@@ -1,5 +1,5 @@
 #!/bin/bash
-# omarchy-masterhub: colour the MasterHUB and the Framework fan from the current theme.
+# omarchy-masterhub: colour the MasterHUB from the current theme.
 # Runs in the background so the switch never waits on it; it reads the current theme
 # from disk, so a switch replaced by a quicker one still ends on the right colours.
 log="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-masterhub/apply.log"
