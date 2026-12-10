@@ -402,9 +402,16 @@ def art_text(pal):
     return max((pal[k] for k in ("foreground", "bright_foreground", "background", "lighter_background")), key=luminance)
 
 
-def apply_to_config(doc, plan, led, font, w):
+def apply_to_config(doc, plan, led, font, w, caps=()):
+    """`caps`: the running service's capabilities; fields it would reject are left out."""
     roles, texts, _, _ = key_colours(plan)
     on_art = art_text(plan["palette"])
+    # The edge round text over cover art: the theme's darkest colour (OpenMasterHUB: black).
+    edge = plan["palette"]["darker_background"] if "face_outline" in caps else None
+
+    def art_face(face, where, label):
+        if edge and over_art(face):
+            w.set(face, "outline_color", edge, f"{where}.outline_color", label)
     if font:
         w.set(doc, "font", font, "font")
     app = doc.setdefault("app", tomlkit.table())
@@ -427,12 +434,14 @@ def apply_to_config(doc, plan, led, font, w):
                     label = key.get("label") or ""
                     w.set(key, "background", roles[role], f"{where}.background", label)
                     w.set(key, "text_color", on_art if over_art(key) else texts[role], f"{where}.text_color", label)
+                    art_face(key, where, label)
         dial = p.get("dial")
         if dial is not None and "image" not in dial:
             role = role_of(dial.get("press"))
             label = dial.get("label") or "dial"
             w.set(dial, "background", roles[role], f"{pname}/dial.background", label)
             w.set(dial, "text_color", on_art if over_art(dial) else texts[role], f"{pname}/dial.text_color", label)
+            art_face(dial, f"{pname}/dial", label)
 
 
 # ─── main ────────────────────────────────────────────────────────────────────
@@ -466,7 +475,11 @@ def main(argv):
             i = argv.index("--reset")
             reset = argv[i + 1] if i + 1 < len(argv) and not argv[i + 1].startswith("--") else ""
         w = Writer(written, reset)
-        apply_to_config(doc, plan, led, font_file(), w)
+        try:
+            caps = ipc("get_capabilities") or []
+        except (OSError, RuntimeError):
+            caps = []
+        apply_to_config(doc, plan, led, font_file(), w, caps)
         if dry:
             print("\n".join(w.changes) or "no changes")
             if w.kept:
