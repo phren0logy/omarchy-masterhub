@@ -10,6 +10,8 @@ $XDG_STATE_HOME/omarchy-masterhub/written.json.
 
   omarchy-masterhub-apply              apply the current theme
   omarchy-masterhub-apply --dry-run    print what would change, send nothing
+  omarchy-masterhub-apply --reset [LABEL]   hand colours set by hand back to the theme: every
+                                       key (and the dial), or those whose label contains LABEL
   omarchy-masterhub-apply --preview COLORS_TOML   render the template from a colors.toml and
                                        print the colours it would use (no hub)
 """
@@ -276,13 +278,20 @@ def role_of(press):
 class Writer:
     """Sets a field only if it is unset or still holds what this script wrote last time."""
 
-    def __init__(self, written):
+    def __init__(self, written, reset=None):
         self.old, self.new, self.changes, self.kept = written, {}, [], []
+        self.reset = reset  # None, "" (everything) or text a label must contain
 
-    def set(self, table, key, value, path):
+    def resets(self, label):
+        return self.reset is not None and (self.reset == "" or self.reset.lower() in (label or "").lower())
+
+    def set(self, table, key, value, path, label=None):
         cur = table.get(key)
         cur = str(cur) if cur is not None else None
-        if cur is not None and cur.lower() != str(self.old.get(path, "")).lower():
+        theirs = cur is not None and cur.lower() != str(self.old.get(path, "")).lower()
+        if theirs and label is not None and self.resets(label):
+            theirs = False
+        if theirs:
             self.kept.append(path)
             return
         self.new[path] = value
@@ -310,13 +319,15 @@ def apply_to_config(doc, plan, led, font, w):
                         continue  # a picture covers the background
                     role = role_of(key.get("press"))
                     where = f"{pname}/{pg.get('name', '?')}/key{key.get('index')}"
-                    w.set(key, "background", roles[role], f"{where}.background")
-                    w.set(key, "text_color", texts[role], f"{where}.text_color")
+                    label = key.get("label") or ""
+                    w.set(key, "background", roles[role], f"{where}.background", label)
+                    w.set(key, "text_color", texts[role], f"{where}.text_color", label)
         dial = p.get("dial")
         if dial is not None and "image" not in dial:
             role = role_of(dial.get("press"))
-            w.set(dial, "background", roles[role], f"{pname}/dial.background")
-            w.set(dial, "text_color", texts[role], f"{pname}/dial.text_color")
+            label = dial.get("label") or "dial"
+            w.set(dial, "background", roles[role], f"{pname}/dial.background", label)
+            w.set(dial, "text_color", texts[role], f"{pname}/dial.text_color", label)
 
 
 # ─── main ────────────────────────────────────────────────────────────────────
@@ -343,7 +354,11 @@ def main(argv):
     if text is not None:
         doc = tomlkit.parse(text)
         written = json.loads(WRITTEN.read_text()) if WRITTEN.is_file() else {}
-        w = Writer(written)
+        reset = None
+        if "--reset" in argv:
+            i = argv.index("--reset")
+            reset = argv[i + 1] if i + 1 < len(argv) and not argv[i + 1].startswith("--") else ""
+        w = Writer(written, reset)
         apply_to_config(doc, plan, led, font_file(), w)
         if dry:
             print("\n".join(w.changes) or "no changes")
