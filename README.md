@@ -14,8 +14,8 @@ Every time you switch themes or fonts, it updates:
 
 Every colour comes from the theme. Nothing is hand-picked.
 
-This project only covers the hub. For the Framework Desktop's ARGB fan, see
-[omarchy-framework-fan](https://github.com/phren0logy/omarchy-framework-fan), which works on its own.
+This project only covers the hub. Theme colour for the Framework Desktop's ARGB fan is coming to
+Omarchy itself in [omacom/omarchy#4593](https://github.com/omacom/omarchy/pull/4593).
 
 ## Requirements
 
