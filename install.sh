@@ -8,7 +8,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 if [[ ${1:-} == --fan ]]; then
   cat <<CMD
 sudo install -m 0644 "$here/system/omarchy-masterhub-fan@.service" /etc/systemd/system/
-sudo install -m 0644 "$here/system/50-omarchy-masterhub-fan.rules" /etc/polkit-1/rules.d/
+sed "s/@USER@/$USER/g" "$here/system/50-omarchy-masterhub-fan.rules.in" | sudo tee /etc/polkit-1/rules.d/50-omarchy-masterhub-fan.rules >/dev/null
 sudo systemctl daemon-reload
 CMD
   exit 0
