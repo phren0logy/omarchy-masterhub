@@ -247,14 +247,17 @@ def key_colours(plan):
     for role in [r for r in ROLES if r != "general"]:  # spare is not a kind
         tried = []
         own = [c for c in keys["roles"][role] if HEX.fullmatch(c)]
-        for i, colour in enumerate(own + spare + accent_steps):
+        bg = None
+        # last resort: the theme's text colour at every strength, i.e. neutral light-to-dark steps
+        for i, colour in enumerate(own + spare + accent_steps + [text]):
             accent = i >= len(own)
-            bg = readable_blend(base, colour, strength, text, pal)
-            tried.append(bg)
-            if min(distance(bg, p) for p in placed) >= MIN_APART:
+            options = readable_blends(base, colour, strength, text, pal)
+            tried += options
+            bg = next((o for o in options if min(distance(o, p) for p in placed) >= MIN_APART), None)
+            if bg:
                 break
-        else:
-            bg = max(tried, key=lambda c: min(distance(c, p) for p in placed))
+        if bg is None:
+            bg = max(tried or [base], key=lambda c: min(distance(c, p) for p in placed))
             accent = True
         if accent:
             fell_back.append(role)
@@ -275,13 +278,19 @@ def label_for(bg, text, pal):
     return text if contrast(text, bg) >= 4.5 else best_text(bg, pal)
 
 
-def readable_blend(base, colour, strength, text, pal):
-    """`colour` blended into `base` at `strength`, or less (down to a fifth) until some theme
-    label colour reads on it at 4.5:1."""
-    s = strength
-    while s > 0.2 and contrast(label_for(mix(base, colour, s), text, pal), mix(base, colour, s)) < 4.5:
-        s -= 0.05
-    return mix(base, colour, s)
+BLEND_STEPS = [round(0.2 + 0.05 * i, 2) for i in range(15)]  # 0.2 .. 0.9
+
+
+def readable_blends(base, colour, strength, text, pal):
+    """`colour` blended into `base` at every strength from a fifth to nine tenths at which some
+    theme label colour reads at 4.5:1 (light labels on darker keys, dark ones on brighter),
+    nearest to `strength` first (the lower one on a tie)."""
+    out = []
+    for s in sorted(BLEND_STEPS, key=lambda x: (abs(x - strength), x)):
+        bg = mix(base, colour, s)
+        if contrast(label_for(bg, text, pal), bg) >= 4.5:
+            out.append(bg)
+    return out
 
 
 def best_text(bg, pal):
