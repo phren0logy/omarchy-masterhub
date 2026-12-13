@@ -13,7 +13,7 @@ from pathlib import Path
 if not (Path.home() / "test-device").exists():
     sys.exit()
 
-helper = Path(__file__).resolve().parents[1] / "bin/omarchy-masterhub-omatags"
+helper = Path(__file__).resolve().parents[1] / "bin/omarchy-masterhub-heddly"
 
 
 def compositor(server):

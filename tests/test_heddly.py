@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "bin/omarchy-masterhub-omatags"))
+module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "bin/omarchy-masterhub-heddly"))
 Review = module["Review"]
 snapshot = module["snapshot"]
 names = ["Home/Kitchen/Renovation", "Café", "Inbox", "年", "Work"]
@@ -43,7 +43,7 @@ class Tags(unittest.TestCase):
         self.review.event(claim())
 
     def test_only_top_row_and_changed_keys(self):
-        self.hub.claim.assert_called_once_with("Omatags review", {"keys": list(range(5))}, 400)
+        self.hub.claim.assert_called_once_with("Heddly review", {"keys": list(range(5))}, 400)
         calls = self.hub.call.call_args_list
         self.assertEqual([c.kwargs["target"] for c in calls], list(range(5)))
         for c in calls:

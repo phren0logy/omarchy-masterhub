@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Optional Omatags review companion. One private stdin/stdout pair per review."""
+"""Optional Heddly review companion. One private stdin/stdout pair per review."""
 
 import json
 import os
@@ -72,7 +72,7 @@ class Review:
         if revision <= self.revision:
             return
         if self.claim is None:
-            self.claim = self.hub.claim("Omatags review", {"keys": KEYS}, 400)
+            self.claim = self.hub.claim("Heddly review", {"keys": KEYS}, 400)
         elif [s["label"] for s in slots] != [s["label"] for s in self.slots]:
             raise ValueError("Review changed")
         self.revision = revision

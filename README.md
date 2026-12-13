@@ -89,26 +89,26 @@ changing your session. With `masterhubd` installed, they also start an isolated
 daemon with `--no-modules` to test claims, rendering and restoration. Set
 `MASTERHUBD` to a T3 build to include the T3 simulator tests.
 
-## Optional Omatags suggestion keys
+## Optional Heddly suggestion keys
 
-Use an Omatags Omarchy picker with the version 1 `OMATAGS_REVIEW_HELPER`
+Use a Heddly Omarchy picker with the version 1 `HEDDLY_REVIEW_HELPER`
 interface. Support for the CLI's `draft_review` feature alone is insufficient.
 The helper needs the same Python packages as the theme browser, a running
 `masterhubd` and a readable Hyprland lock state. The desktop watcher is optional.
 
 Run `./install.sh` to link the helper. To enable the top row, save the
-helper’s absolute path in the Omatags configuration directory. These
+helper’s absolute path in the Heddly configuration directory. These
 commands preserve an existing helper file.
 
 ```sh
-config="${XDG_CONFIG_HOME:-$HOME/.config}/omatags"
+config="${XDG_CONFIG_HOME:-$HOME/.config}/heddly"
 mkdir -p "$config"
-(set -C; printf '%s\n' "$HOME/.local/bin/omarchy-masterhub-omatags" > "$config/review-helper")
+(set -C; printf '%s\n' "$HOME/.local/bin/omarchy-masterhub-heddly" > "$config/review-helper")
 ```
 
 The next review picks up the change without a new login. If the file already
 exists, check its contents before switching helpers. The picker expects one
-absolute executable path without arguments. An `OMATAGS_REVIEW_HELPER`
+absolute executable path without arguments. A `HEDDLY_REVIEW_HELPER`
 override in the running Omarchy shell takes priority. To disable the helper,
 remove its file and clear any shell override.
 
@@ -127,12 +127,12 @@ display feed can see the displayed labels. Losing focus, locking the session,
 closing the picker or a higher-priority claim ends the device interaction.
 Continue with the keyboard if the hub is unavailable.
 
-For the cross-project test, build the matching Omatags release and run the
+For the cross-project test, build the matching Heddly release and run the
 following from its checkout. It uses a disposable library, headless Sway and
 a simulated hub. Adjust the helper path if you cloned elsewhere.
 
 ```sh
-OMATAGS_TEST_HELPER="$HOME/github/omarchy-masterhub/tests/omatags_device.py" \
+HEDDLY_TEST_HELPER="$HOME/github/omarchy-masterhub/tests/heddly_device.py" \
   bash integrations/omarchy/check.sh
 ```
 
