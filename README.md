@@ -96,16 +96,21 @@ interface. Support for the CLI's `draft_review` feature alone is insufficient.
 The helper needs the same Python packages as the theme browser, a running
 `masterhubd` and a readable Hyprland lock state. The desktop watcher is optional.
 
-Run `./install.sh` to link the helper. To opt in, put this line in
-`~/.config/uwsm/env.d/80-omatags-masterhub` and log in again:
+Run `./install.sh` to link the helper. To enable the top row, save the
+helper’s absolute path in the Omatags configuration directory. These
+commands preserve an existing helper file.
 
 ```sh
-export OMATAGS_REVIEW_HELPER="$HOME/.local/bin/omarchy-masterhub-omatags"
+config="${XDG_CONFIG_HOME:-$HOME/.config}/omatags"
+mkdir -p "$config"
+(set -C; printf '%s\n' "$HOME/.local/bin/omarchy-masterhub-omatags" > "$config/review-helper")
 ```
 
-This setting belongs to the shell hosting the picker. Remove the line and
-log in again to disable it. If you already use another review helper, this
-setting would replace it.
+The next review picks up the change without a new login. If the file already
+exists, check its contents before switching helpers. The picker expects one
+absolute executable path without arguments. An `OMATAGS_REVIEW_HELPER`
+override in the running Omarchy shell takes priority. To disable the helper,
+remove its file and clear any shell override.
 
 When an app opens a focused review with suggestions, **the top row mirrors
 Alt+1 through Alt+5**. Each key keeps its number. **+** adds a suggestion to
