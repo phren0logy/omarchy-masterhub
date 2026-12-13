@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Optional Omatags review companion. One private stdin/stdout pair per review."""
+
+import json
+import os
+import runpy
+import select
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+desktop = runpy.run_path(str(ROOT / "bin/omarchy-masterhub-desktop"))
+theme = desktop["theme"]
+Face = runpy.run_path(str(ROOT / "lib/preview.py"))["Face"]
+KEYS = list(range(5))
+LIMIT = 262144
+
+
+def snapshot(line):
+    data = json.loads(line)
+    revision, slots = data["revision"], data["slots"]
+    if data["version"] != 1 or type(revision) is not int or revision < 1:
+        raise ValueError
+    if not isinstance(slots, list) or not 1 <= len(slots) <= 5:
+        raise ValueError
+    for slot in slots:
+        if not isinstance(slot["label"], str) or not slot["label"].strip():
+            raise ValueError
+        if type(slot["locked"]) is not bool or type(slot["checked"]) is not bool:
+            raise ValueError
+    return revision, slots
+
+
+def palette():
+    try:
+        return theme["load_plan"](theme["THEME"])["palette"]
+    except (OSError, ValueError, KeyError):
+        return {"background": "#1a1b26", "foreground": "#c0caf5", "accent": "#7aa2f7"}
+
+
+def face(index, slot, turn, colors):
+    locked = slot["locked"]
+    checked = slot["checked"]
+    bg = colors["foreground" if locked else "accent" if checked else "background"]
+    fg = max(
+        (colors["foreground"], colors["background"], "#000000", "#ffffff"),
+        key=lambda color: theme["contrast"](color, bg),
+    )
+    key = Face(72, bg, turn, "sans")
+    state = "Fixed" if locked else "On" if checked else "+"
+    key.label(f"{index + 1}  {state}", 12, 13, fg, 62)
+    parent, _, leaf = slot["label"].rpartition("/")
+    if parent:
+        key.label(parent[-32:], 32, 11, fg, 64)
+    key.label(leaf[:64], 52 if parent else 43, 16, fg, 64)
+    return key.jpeg()
+
+
+class Review:
+    def __init__(self, hub):
+        self.hub = hub
+        self.colors = palette()
+        self.claim = None
+        self.turn = None
+        self.revision = 0
+        self.slots = []
+        self.held = set()
+        self.waiting = False
+
+    def update(self, revision, slots):
+        if revision <= self.revision:
+            return
+        if self.claim is None:
+            self.claim = self.hub.claim("Omatags review", {"keys": KEYS}, 400)
+        elif [s["label"] for s in slots] != [s["label"] for s in self.slots]:
+            raise ValueError("Review changed")
+        self.revision = revision
+        self.waiting = False
+        previous, self.slots = self.slots, slots
+        self.draw(previous)
+
+    def draw(self, previous):
+        if self.turn is None:
+            return
+        for i, slot in enumerate(self.slots):
+            if previous and slot == previous[i]:
+                continue
+            self.hub.call("frame", claim=self.claim, target=i, jpeg=face(i, slot, self.turn, self.colors))
+
+    def event(self, msg):
+        kind, data = msg["event"], msg.get("data")
+        if kind == "claims" and self.turn is not None and not any(c["claim"] == self.claim for c in data):
+            raise ConnectionError
+        if kind not in ("claim", "input") or data.get("claim") != self.claim:
+            return
+        if kind == "claim":
+            if sorted(data["owns"].get("keys", [])) != KEYS:
+                raise ConnectionError
+            if self.turn != data["key_turn"]:
+                self.turn = data["key_turn"]
+                self.draw([])
+            return
+        if data["control"] != "key" or self.turn is None:
+            return
+        i = data["index"]
+        if data["event"] == "up":
+            self.held.discard(i)
+        elif data["event"] == "down" and i not in self.held and 0 <= i < len(self.slots):
+            self.held.add(i)
+            if not self.waiting and not self.slots[i]["locked"]:
+                self.waiting = True
+                return {"version": 1, "revision": self.revision, "toggle": i + 1}
+
+
+def serve(hub, fd, output, locked):
+    review = Review(hub)
+    buf = bytearray()
+    check = 0
+    while True:
+        if time.monotonic() >= check:
+            if locked() is not False:
+                return
+            check = time.monotonic() + 0.2
+        queued = hub.events or b"\n" in hub.buf
+        readable = select.select([fd, hub.sock], [], [], 0 if queued else 0.2)[0]
+        if fd in readable:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                return
+            buf.extend(chunk)
+            if len(buf) > LIMIT:
+                return
+            while b"\n" in buf:
+                line, _, buf = buf.partition(b"\n")
+                review.update(*snapshot(line))
+        if queued or hub.sock in readable:
+            item = hub.event(0.01)
+            if item:
+                request = review.event(item[1])
+                if request:
+                    if locked() is not False:
+                        return
+                    print(json.dumps(request), file=output, flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        with desktop["Hub"](theme["SOCKET"]) as hub:
+            serve(hub, sys.stdin.fileno(), sys.stdout, desktop["locked"])
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        # Optional device. Leave keyboard review intact without logging any payload.
+        sys.exit(1)

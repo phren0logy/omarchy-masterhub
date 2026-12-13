@@ -89,6 +89,48 @@ changing your session. With `masterhubd` installed, they also start an isolated
 daemon with `--no-modules` to test claims, rendering and restoration. Set
 `MASTERHUBD` to a T3 build to include the T3 simulator tests.
 
+## Optional Omatags suggestion keys
+
+Use an Omatags Omarchy picker with the version 1 `OMATAGS_REVIEW_HELPER`
+interface. Support for the CLI's `draft_review` feature alone is insufficient.
+The helper needs the same Python packages as the theme browser, a running
+`masterhubd` and a readable Hyprland lock state. The desktop watcher is optional.
+
+Run `./install.sh` to link the helper. To opt in, put this line in
+`~/.config/uwsm/env.d/80-omatags-masterhub` and log in again:
+
+```sh
+export OMATAGS_REVIEW_HELPER="$HOME/.local/bin/omarchy-masterhub-omatags"
+```
+
+This setting belongs to the shell hosting the picker. Remove the line and
+log in again to disable it. If you already use another review helper, this
+setting would replace it.
+
+When an app opens a focused review with suggestions, **the top row mirrors
+Alt+1 through Alt+5**. Each key keeps its number. **+** adds a suggestion to
+the staged selection, **On** toggles it back off, and **Fixed** marks a tag
+already in the editor. Check the picker for full names when a label is
+shortened. Keyboard and mouse changes also update the keys. Use **Enter**
+with an empty input to save or **Esc** to discard in the picker. The other
+rows and the dial retain their normal actions.
+
+The picker sends only ranked labels, selection flags and a revision to a
+private child process. The helper returns numbered toggles. It never opens
+the database or reads draft text. Anyone who can see the hub or its live
+display feed can see the displayed labels. Losing focus, locking the session,
+closing the picker or a higher-priority claim ends the device interaction.
+Continue with the keyboard if the hub is unavailable.
+
+For the cross-project test, build the matching Omatags release and run the
+following from its checkout. It uses a disposable library, headless Sway and
+a simulated hub. Adjust the helper path if you cloned elsewhere.
+
+```sh
+OMATAGS_TEST_HELPER="$HOME/github/omarchy-masterhub/tests/omatags_device.py" \
+  bash integrations/omarchy/check.sh
+```
+
 ## Optional T3 Code profile
 
 With a Linux build running `masterhubd --t3`, the board follows the font,

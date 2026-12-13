@@ -19,7 +19,7 @@ manage_link() {
     ln -sT "$src" "$dest"
   fi
 }
-for cmd in omarchy-masterhub-apply omarchy-masterhub-t3 omarchy-masterhub-desktop; do
+for cmd in omarchy-masterhub-apply omarchy-masterhub-t3 omarchy-masterhub-desktop omarchy-masterhub-omatags; do
   manage_link "bin/$cmd" ".local/bin/$cmd"
 done
 manage_link "systemd/omarchy-masterhub-desktop.service" ".config/systemd/user/omarchy-masterhub-desktop.service"
