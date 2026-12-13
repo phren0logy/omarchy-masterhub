@@ -34,11 +34,37 @@ omarchy-masterhub-apply        # colour the hub now instead of waiting for the n
 ```
 
 `install.sh` needs no root. It links:
-- the command into `~/.local/bin`;
+- the commands into `~/.local/bin`;
 - two templates into `~/.config/omarchy/themed/`;
 - a `theme-set` hook and a `font-set` hook into `~/.config/omarchy/hooks/`.
 
-To uninstall, delete those links. Your hub keeps its current colours.
+Run `./install.sh --remove` to remove only links owned by this checkout.
+Your current colours and OpenMasterHUB installation stay in place.
+
+## Optional T3 Code profile
+
+With a Linux build running `masterhubd --t3`, the board follows the font,
+status colours and base colour applied by the existing theme and font hooks.
+To show it whenever T3 Code has focus, run:
+
+```sh
+omarchy-masterhub-t3 install --dry-run
+omarchy-masterhub-t3 install --base Desktop --app com.t3tools.T3Code
+```
+
+This adds a single-page profile named `T3 Code` via validated config IPC.
+Use `--name` to choose another profile name. The desktop profile remains
+intact. With explicit setups, include the profile in your follow or hybrid
+setup. Switch focus away and back to activate it.
+
+Run `omarchy-masterhub-t3 remove` before uninstalling the links to remove
+the default managed profile. Pass the same `--name` if you customized it.
+The command refuses to remove an unrelated profile or one with added keys.
+
+For the optional render checks, set `MASTERHUBD` to the absolute path of
+a build with `t3-sim` and run `python3 -B -m unittest discover tests`.
+These tests use ImageMagick and each installed stock theme in a temporary
+directory. They do not switch your desktop theme.
 
 ## How keys are coloured
 

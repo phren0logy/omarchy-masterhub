@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Manage just the optional T3 Code focus profile using masterhubd's validated config IPC."""
+import argparse
+from pathlib import Path
+import runpy
+import sys
+
+import tomlkit
+
+apply = runpy.run_path(str(Path(__file__).resolve().with_name("omarchy-masterhub-apply")))
+MARKER = "Managed by omarchy-masterhub-t3"
+
+
+def change(text, command, name, app, base):
+    doc = tomlkit.parse(text)
+    profiles = doc.get("profile", [])
+    found = [i for i, p in enumerate(profiles) if p["name"] == name]
+    if len(found) > 1:
+        raise ValueError("Ambiguous profile name")
+    if found:
+        index = found[0]
+        current = profiles[index]
+        if (current.get("about") != MARKER or current.get("page") != [{"name": "T3"}]
+                or set(current) - {"name", "apps", "base", "about", "page"}):
+            raise ValueError("Refusing to replace or remove an unmanaged or customized profile")
+    if command == "remove":
+        if found:
+            del profiles[index]
+    else:
+        if base == name or not any(p["name"] == base for p in profiles):
+            raise ValueError("Choose an existing parent profile with --base")
+        if not name.strip() or not app.strip():
+            raise ValueError("Name and application class must be nonempty")
+        profile = tomlkit.table()
+        profile.update({"name": name, "apps": [app], "base": base, "about": MARKER})
+        pages = tomlkit.aot()
+        page = tomlkit.table()
+        page["name"] = "T3"
+        pages.append(page)
+        profile["page"] = pages
+        if found:
+            if current.unwrap() == profile.unwrap():
+                return text
+            profiles[index] = profile
+        else:
+            profiles.append(profile)
+    return tomlkit.dumps(doc)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["install", "remove"])
+    parser.add_argument("--name", default="T3 Code")
+    parser.add_argument("--app", default="com.t3tools.T3Code")
+    parser.add_argument("--base", default="Desktop")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    ipc = apply["ipc"]
+    before = ipc("get_config")
+    after = change(before, args.command, args.name, args.app, args.base)
+    if before == after:
+        print("No changes")
+        return
+    if args.dry_run:
+        print(f"Would {args.command} profile {args.name!r}")
+        return
+    if ipc("get_config") != before:
+        raise ValueError("Config changed during update. Retry with the new config.")
+    ipc("set_config", {"toml": after})
+    print(f"Updated profile list ({args.command} {args.name!r})")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, RuntimeError, ValueError) as exc:
+        sys.exit(str(exc))
