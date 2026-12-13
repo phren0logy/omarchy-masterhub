@@ -34,12 +34,60 @@ omarchy-masterhub-apply        # colour the hub now instead of waiting for the n
 ```
 
 `install.sh` needs no root. It links:
-- the commands into `~/.local/bin`;
+- the commands into `~/.local/bin` and an optional service into `~/.config/systemd/user`;
 - two templates into `~/.config/omarchy/themed/`;
 - a `theme-set` hook and a `font-set` hook into `~/.config/omarchy/hooks/`.
 
 Run `./install.sh --remove` to remove only links owned by this checkout.
 Your current colours and OpenMasterHUB installation stay in place.
+
+## Optional lock privacy, night lighting and theme browser
+
+Run `./install.sh` again after updating. It links the desktop command and user
+service. Enable the watcher in your Omarchy session with:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now omarchy-masterhub-desktop.service
+```
+
+- **Lock privacy** checks Hyprland every 200 ms, using the same monitor flags as
+  `omarchy-hyprland-session-locked`. A lock or unreadable lock state blanks the
+  screens, switches off the LEDs and captures the controls, including pending
+  agent questions. Unlock and release any held buttons to return to the board.
+  This is a convenience for a shared desk. Polling takes time, and if the watcher
+  disconnects, the daemon releases its controls until it reconnects.
+- **Night lighting** follows `omarchy-toggle-nightlight --status` within about
+  four seconds. Screens share one temporary level capped at 20%, and LED zones
+  are capped at 12%, respecting lower global and profile levels. Higher-priority
+  clients can take over LEDs. Daytime settings stay in the config.
+
+### Preview a theme
+
+The browser needs `python-cairo`, `python-gobject` and `gdk-pixbuf2`. Run
+`omarchy-masterhub-desktop preview` or bind that command to a key. To add
+**Themes** to the third slot in **Desktop › More**, run
+`omarchy-masterhub-desktop install-key`. It requires that folder and a free slot.
+
+Turn the dial or use **Prev** and **Next** to browse installed themes with a
+`colors.toml`. The keys show sample labels and the LEDs show the theme colours.
+**Reset** returns to the starting selection. Press the dial or **Review** to
+review, then press **Apply** at bottom right to run `omarchy-theme-set` for the
+whole desktop. Turning the dial cancels confirmation. Press **Exit** at top left
+or wait 45 seconds to leave without applying. Locking or losing the dial or keys
+to another client also ends the preview.
+
+Before removing the install links, undo the optional setup:
+
+```sh
+omarchy-masterhub-desktop remove-key
+systemctl --user disable --now omarchy-masterhub-desktop.service
+```
+
+The desktop tests exercise lock signals, brightness and preview input without
+changing your session. With `masterhubd` installed, they also start an isolated
+daemon with `--no-modules` to test claims, rendering and restoration. Set
+`MASTERHUBD` to a T3 build to include the T3 simulator tests.
 
 ## Optional T3 Code profile
 

@@ -1,0 +1,474 @@
+#!/usr/bin/env python3
+"""Omarchy session privacy, night lighting and on-device theme previews."""
+
+import argparse
+import json
+import os
+import runpy
+import select
+import socket
+import subprocess
+import sys
+import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import tomlkit
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+theme = runpy.run_path(str(ROOT / "bin/omarchy-masterhub-apply"))
+ZONES = ["base", *({"knob": i} for i in range(3)), *({"fader": i} for i in range(5))]
+SCREENS = {"keys": list(range(15)), "dial": True, "leds": ZONES}
+ALL = dict(SCREENS, knobs=[0, 1, 2], rollers=[0, 1], faders=list(range(5)))
+COMMAND = "omarchy-masterhub-desktop preview"
+NIGHT_SCREEN, NIGHT_LED = 20, 12
+
+
+def lock_state(monitors):
+    # Same signals as omarchy-hyprland-session-locked. A workspace-less
+    # monitor stops evaluating before LOCK, so it can't confirm an unlock.
+    readable = False
+    for monitor in monitors:
+        blockers = monitor.get("solitaryBlockedBy")
+        if not isinstance(blockers, list):
+            continue
+        if "LOCK" in blockers:
+            return True
+        if "WORKSPACE" not in blockers:
+            readable = True
+    return False if readable else None
+
+
+def locked():
+    try:
+        path = Path(os.environ["XDG_RUNTIME_DIR"]) / "hypr" / os.environ["HYPRLAND_INSTANCE_SIGNATURE"]
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(0.4)
+            s.connect(str(path / ".socket.sock"))
+            s.sendall(b"j/monitors")
+            with s.makefile() as f:
+                return lock_state(json.load(f))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def nightlight():
+    try:
+        raw = subprocess.check_output(
+            ["omarchy-toggle-nightlight", "--status"], timeout=1, stderr=subprocess.DEVNULL
+        )
+        return json.loads(raw)["enabled"] is True
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return None
+
+
+class Hub:
+    """One persistent IPC connection. Closing it releases all its claims."""
+
+    def __init__(self, path):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(2)
+        try:
+            self.sock.connect(str(path))
+        except OSError:
+            self.sock.close()
+            raise
+        self.buf = bytearray()
+        self.events = deque()
+        self.seq = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.sock.close()
+
+    def read(self, deadline):
+        while b"\n" not in self.buf:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([self.sock], [], [], left)[0]:
+                return None
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise ConnectionError("hub disconnected")
+            self.buf.extend(chunk)
+        line, _, self.buf = self.buf.partition(b"\n")
+        return json.loads(line)
+
+    def call(self, method, **params):
+        self.seq += 1
+        msg = {"id": self.seq, "method": method}
+        if params:
+            msg["params"] = params
+        self.sock.sendall((json.dumps(msg) + "\n").encode())
+        deadline = time.monotonic() + 3
+        while True:
+            reply = self.read(deadline)
+            if reply is None:
+                raise TimeoutError(method)
+            if reply.get("id") in (self.seq, 0):
+                if "error" in reply:
+                    raise RuntimeError(reply["error"])
+                return reply.get("result")
+            self.queue(reply)
+
+    def queue(self, msg):
+        # Drop display traffic and session content immediately.
+        if msg.get("event") in ("claim", "claims", "input", "config_changed", "state", "modules"):
+            self.events.append((time.monotonic(), msg))
+
+    def event(self, timeout):
+        deadline = time.monotonic() + timeout
+        while not self.events:
+            msg = self.read(deadline)
+            if msg is None:
+                return None
+            self.queue(msg)
+        return self.events.popleft()
+
+    def claim(self, name, controls, priority):
+        return self.call("claim", name=name, controls=controls, apps=[], priority=priority)["claim"]
+
+
+def cap(value, limit, index=0):
+    if isinstance(value, list):
+        value = value[index] if index < len(value) else 100
+    return min(limit, max(0, int(value)))
+
+
+def lighting(config, profile, led_limit=NIGHT_LED):
+    screens = config.get("backlight", 80)
+    if isinstance(screens, dict):
+        screens = min(screens.get("dial", 80), screens.get("keypad", 80))
+    levels = {}
+    profiles = {p["name"]: p for p in config.get("profile", [])}
+    chain = []
+    while profile in profiles and profile not in chain:
+        chain.append(profile)
+        profile = profiles[profile].get("base")
+    for layer in [config, *(profiles[p] for p in reversed(chain))]:
+        level = layer.get("leds", {}).get("brightness", {})
+        if isinstance(level, dict):
+            levels.update(level)
+        else:
+            levels = dict.fromkeys(("base", "knob", "fader"), level)
+    result = []
+    for zone in ZONES:
+        name, i = ("base", 0) if zone == "base" else next(iter(zone.items()))
+        level = levels.get(name, 100)
+        result.append(cap(level, led_limit, i))
+    return cap(screens, NIGHT_SCREEN), result
+
+
+class Desktop:
+    def __init__(self, hub):
+        self.hub = hub
+        self.privacy = self.dim = None
+        self.profile = None
+        self.seen = set()
+        self.held = set()
+        self.obscured = False
+        self.dirty = False
+
+    def event(self, msg):
+        event, data = msg.get("event"), msg.get("data")
+        if event == "input" and self.privacy and data.get("claim") == self.privacy:
+            button = (data["serial"], data["control"], data["index"])
+            if data["event"] == "down":
+                self.held.add(button)
+            elif data["event"] == "up":
+                self.held.discard(button)
+        elif event == "modules":
+            connected = {m["serial"] for m in data}
+            self.held = {button for button in self.held if button[0] in connected}
+        elif event == "claim" and data["claim"] == self.dim:
+            obscured = len(data["owns"].get("leds", [])) < len(ZONES)
+            # Restore configured colours before reapplying brightness alone.
+            if self.obscured and not obscured:
+                self.dirty = True
+            self.obscured = obscured
+        elif event == "state":
+            if self.profile != data.get("profile"):
+                self.profile = data.get("profile")
+                self.dirty = True
+        elif event == "config_changed":
+            self.dirty = True
+        elif event == "claims":
+            active = {c["claim"] for c in data}
+            # Claim replies can precede activation. An older snapshot
+            # missing a pending claim does not mean it was revoked.
+            if self.privacy in self.seen - active:
+                self.privacy = None
+            if self.dim in self.seen - active:
+                self.dim = None
+            self.seen = active
+
+    def update(self, private, night):
+        if private:
+            if not self.privacy:
+                # An unpainted claimed display is blank. Never request session
+                # data or copy a question onto the lock surface.
+                self.privacy = self.hub.claim("Omarchy lock", ALL, 2**31 - 1)
+                self.hub.call("backlight", claim=self.privacy, level=0)
+                for zone in ZONES:
+                    self.hub.call("led", claim=self.privacy, zone=zone, mode="off")
+                self.held.clear()
+            if self.dim:
+                self.hub.call("release", claim=self.dim)
+                self.dim = None
+            return
+        if self.privacy:
+            if self.held:
+                return
+            self.hub.call("release", claim=self.privacy)
+            self.privacy = None
+        if self.dim and (not night or self.dirty):
+            self.hub.call("release", claim=self.dim)
+            self.dim = None
+        if night and not self.dim:
+            config = tomllib.loads(self.hub.call("get_config"))
+            self.profile = self.hub.call("get_state").get("profile")
+            screen, levels = lighting(config, self.profile)
+            self.obscured = False
+            self.dim = self.hub.claim("Omarchy nightlight", {"leds": ZONES}, -100)
+            self.hub.call("backlight", claim=self.dim, level=screen)
+            for zone, level in zip(ZONES, levels):
+                attr = {"brightness": level} if level else {"mode": "off"}
+                self.hub.call("led", claim=self.dim, zone=zone, **attr)
+        self.dirty = False
+
+
+def watch(hub):
+    desktop = Desktop(hub)
+    next_lock = next_night = 0
+    night = False
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        pending = None
+        while True:
+            now = time.monotonic()
+            if now >= next_lock:
+                if pending and pending.done():
+                    value = pending.result()
+                    if value is not None:
+                        night = value
+                    pending = None
+                private = locked() is not False
+                desktop.update(private, night)
+                next_lock = now + 0.2
+                if not private and not pending and now >= next_night:
+                    pending = worker.submit(nightlight)
+                    next_night = now + 4
+            event = hub.event(max(0, next_lock - time.monotonic()))
+            if event:
+                desktop.event(event[1])
+
+
+def available():
+    import re
+
+    names = subprocess.check_output(["omarchy-theme-list", "--folders"], text=True, timeout=5)
+    stock = Path(os.environ.get("OMARCHY_PATH", "/usr/share/omarchy")) / "themes"
+    user = Path.home() / ".config/omarchy/themes"
+    choices = {}
+    for slug in names.splitlines():
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", slug):
+            continue
+        paths = [user / slug, stock / slug]
+        directory = next((p for p in paths if (p / "colors.toml").is_file()), None)
+        if directory:
+            choices[slug] = directory
+    if not choices:
+        raise ValueError("No previewable themes with colors.toml")
+    return choices
+
+
+class Browser:
+    def __init__(self, names, current):
+        self.names = list(names)
+        self.current = current
+        self.start = self.names.index(current) if current in self.names else 0
+        self.index = self.start
+        self.confirm = False
+        self.ready = float("inf")
+
+    @property
+    def slug(self):
+        return self.names[self.index]
+
+    def input(self, data, when):
+        ctl, event, key = data["control"], data["event"], data["index"]
+        if ctl == "key" and event == "down" and key == 0:
+            return "exit"
+        step = 0
+        if ctl == "dial" and event in ("cw", "ccw"):
+            step = 1 if event == "cw" else -1
+        elif ctl == "key" and event == "down" and key in (10, 11):
+            step = 1 if key == 11 else -1
+        if step:
+            self.index = (self.index + step) % len(self.names)
+        elif ctl == "key" and event == "down" and key == 13:
+            self.index = self.start
+        elif event == "down" and when >= self.ready:
+            if ctl == "dial":
+                self.confirm = not self.confirm
+                return "draw"
+            if ctl == "key" and key == 14:
+                if self.confirm:
+                    return "apply"
+                self.confirm = True
+                return "draw"
+            return None
+        else:
+            return None
+        self.confirm = False
+        return "draw"
+
+
+def paint(hub, claim, browser, directory, render, font, turns, dim):
+    plan = theme["load_plan"](directory)
+    colors, texts, _, _ = theme["key_colours"](plan)
+    lights = theme["led_zones"](directory, plan)
+    name = browser.slug.replace("-", " ").title()
+    palette = tomllib.loads((directory / "colors.toml").read_text()) | plan["palette"]
+    faces = render(
+        name,
+        browser.index + 1,
+        len(browser.names),
+        browser.slug == browser.current,
+        browser.confirm,
+        colors,
+        texts,
+        palette,
+        font,
+        turns,
+    )
+    for target, jpeg in faces.items():
+        hub.call("frame", claim=claim, target=target, jpeg=jpeg)
+    for zone, level in zip(ZONES, dim):
+        kind, i = ("base", 0) if zone == "base" else next(iter(zone.items()))
+        color = lights[kind]
+        color = color[i] if isinstance(color, list) else color
+        hub.call(
+            "led",
+            claim=claim,
+            zone=zone,
+            mode="static" if level else "off",
+            color=color,
+            brightness=max(level, 1),
+        )
+    # A press queued during rendering must not confirm the new selection.
+    browser.ready = time.monotonic() + 0.45
+
+
+def preview(hub):
+    render = runpy.run_path(str(ROOT / "lib/preview.py"))["frames"]
+    choices = available()
+    current = theme["THEME"].with_name("theme.name")
+    browser = Browser(choices, current.read_text().strip() if current.exists() else "")
+    font = theme["font_family"]() or "sans"
+    config = tomllib.loads(hub.call("get_config"))
+    dim = lighting(config, hub.call("get_state").get("profile"), NIGHT_LED if nightlight() else 100)[1]
+    if locked() is not False:
+        return
+    claim = hub.claim("Omarchy themes", SCREENS, 500)
+    deadline = time.monotonic() + 45
+    turns = None
+    while time.monotonic() < deadline:
+        item = hub.event(0.3)
+        if locked() is not False:
+            return
+        if not item:
+            continue
+        when, msg = item
+        event, data = msg["event"], msg.get("data")
+        if event == "claims":
+            if turns is not None and not any(c["claim"] == claim for c in data):
+                return
+            continue
+        if event not in ("claim", "input") or data.get("claim") != claim:
+            continue
+        if event == "claim":
+            if not data["owns"].get("dial") or len(data["owns"].get("keys", [])) != 15:
+                return
+            new = (data["key_turn"], data["dial_turn"])
+            if turns == new:
+                continue
+            turns = new
+        elif turns is not None:
+            action = browser.input(data, when)
+            if action == "exit":
+                return
+            if action == "apply":
+                return browser.slug
+            if not action:
+                continue
+            deadline = time.monotonic() + 45
+        else:
+            continue
+        paint(hub, claim, browser, choices[browser.slug], render, font, turns, dim)
+
+
+def launcher(text, remove):
+    doc = tomlkit.parse(text)
+    for profile in doc.get("profile", []):
+        if profile["name"] != "Desktop":
+            continue
+        for folder in profile.get("folder", []):
+            if folder["name"] != "More":
+                continue
+            keys = folder.get("key", [])
+            for i, key in enumerate(keys):
+                if isinstance(key.get("press"), dict) and key["press"].get("cmd") == COMMAND:
+                    if remove:
+                        if (
+                            len(key["press"]) != 1
+                            or set(key) - {"index", "label", "background", "text_color", "press"}
+                            or key.get("label") != "Themes"
+                        ):
+                            raise ValueError("The Themes key has been customized")
+                        del keys[i]
+                    return tomlkit.dumps(doc)
+            if remove:
+                return text
+            if any(k["index"] == 2 for k in keys):
+                raise ValueError("Desktop / More key 3 is in use")
+            key = tomlkit.table()
+            key.update({"index": 2, "label": "Themes", "press": {"cmd": COMMAND}})
+            folder.setdefault("key", tomlkit.aot()).append(key)
+            return tomlkit.dumps(doc)
+    if remove:
+        return text
+    raise ValueError("No Desktop / More folder. Bind the preview command to a free key.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["watch", "preview", "install-key", "remove-key"])
+    action = parser.parse_args().action
+    if action == "watch":
+        while True:
+            try:
+                with Hub(theme["SOCKET"]) as hub:
+                    watch(hub)
+            except (OSError, ValueError, RuntimeError) as error:
+                print(f"Reconnecting to hub ({type(error).__name__})", file=sys.stderr)
+                time.sleep(1)
+    elif action == "preview":
+        with Hub(theme["SOCKET"]) as hub:
+            selected = preview(hub)
+        if selected and locked() is False:
+            subprocess.run(["omarchy-theme-set", selected], check=True)
+    else:
+        with Hub(theme["SOCKET"]) as hub:
+            original = hub.call("get_config")
+            updated = launcher(original, action == "remove-key")
+            if updated != original:
+                if hub.call("get_config") != original:
+                    raise RuntimeError("Hub config changed, retry")
+                hub.call("set_config", toml=updated)
+
+
+if __name__ == "__main__":
+    main()
