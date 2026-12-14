@@ -1,7 +1,8 @@
 [Unit]
 Description=MasterHUB lock privacy and night lighting for Omarchy
 PartOf=graphical-session.target
-After=masterhubd.service
+# Avoid an implicit Before=graphical-session.target while the daemon starts after it.
+After=graphical-session.target masterhubd.service
 ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
 
 [Service]
